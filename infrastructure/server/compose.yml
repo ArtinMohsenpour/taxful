@@ -1,0 +1,110 @@
+# Worker server for a hosted test environment: virus scanning, invoice
+# validators behind an authenticated HTTPS proxy, and the document worker.
+# Run from this directory:  docker compose --env-file server.env up -d --build
+# Only Caddy publishes ports (80 for certificate issuance, 443 for HTTPS).
+name: taxful-server
+
+services:
+  document-scanner:
+    # The Debian image is multi-architecture (amd64/arm64); ClamAV 1.5.
+    image: clamav/clamav-debian@sha256:6982509b9e1415bf23cb49d0c55872fdd57fd2b92be33fa26d487da42d322076
+    volumes:
+      - scan_signatures:/var/lib/clamav
+    # Needs outbound access for signature updates (freshclam).
+    networks: [backend, egress]
+    mem_limit: 3g
+    restart: unless-stopped
+
+  invoice-validator:
+    build: ../xrechnung
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [backend]
+    mem_limit: 768m
+    restart: unless-stopped
+
+  zugferd-generator:
+    build: ../zugferd
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [backend]
+    mem_limit: 1g
+    restart: unless-stopped
+
+  proxy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      SERVICES_DOMAIN: ${SERVICES_DOMAIN:?set SERVICES_DOMAIN in server.env}
+      DOCUMENT_SERVICES_TOKEN: ${DOCUMENT_SERVICES_TOKEN:?set DOCUMENT_SERVICES_TOKEN in server.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    networks: [backend, egress]
+    mem_limit: 256m
+    restart: unless-stopped
+    depends_on: [invoice-validator, zugferd-generator]
+
+  document-worker:
+    build:
+      context: ../..
+      dockerfile: infrastructure/worker/Dockerfile
+    env_file: [server.env]
+    environment:
+      CLAMAV_HOST: document-scanner
+      CLAMAV_PORT: '3310'
+      XRECHNUNG_VALIDATOR_URL: http://invoice-validator:8080
+      ZUGFERD_SERVICE_URL: http://zugferd-generator:8080
+      DOCUMENT_SERVICES_PRIVATE_HOSTS: invoice-validator,zugferd-generator
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,size=256m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [backend, egress]
+    mem_limit: 2g
+    restart: unless-stopped
+    depends_on: [document-scanner, invoice-validator, zugferd-generator]
+
+  # Security notification emails. Start once SMTP is configured:
+  #   docker compose --env-file server.env --profile email up -d
+  security-worker:
+    profiles: [email]
+    build:
+      context: ../..
+      dockerfile: infrastructure/worker/Dockerfile
+    command: ['pnpm', 'security:worker']
+    env_file: [server.env]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [egress]
+    mem_limit: 512m
+    restart: unless-stopped
+
+networks:
+  # Service-to-service traffic only; containers on it alone have no internet.
+  # The validators are attached only here.
+  backend:
+    internal: true
+  # Outbound internet and published ports (proxy, worker, scanner updates).
+  egress: {}
+
+volumes:
+  scan_signatures:
+  caddy_data:
+  caddy_config:

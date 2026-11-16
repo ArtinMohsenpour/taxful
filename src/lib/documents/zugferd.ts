@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { DocumentRecord } from './schema'
 import { invoiceRequirements } from './xrechnung'
 import { DocumentError } from './config'
+import { documentServiceRequest } from './service-endpoint'
 import { sha256 } from './storage'
 import { zugferdIssues } from './validation-report'
 import { calculateInvoice } from './invoice-calculation'
@@ -190,12 +191,14 @@ const responseSchema = z.object({
 })
 export async function generateZugferd(data: DocumentRecord) {
   const xml = generateCII(data)
-  const base = process.env.ZUGFERD_SERVICE_URL || 'http://127.0.0.1:8087'
+  const base = (process.env.ZUGFERD_SERVICE_URL || 'http://127.0.0.1:8087').replace(/\/$/, '')
+  const service = documentServiceRequest(base + '/generate', 'application/xml')
+  if (!service) throw new DocumentError('zugferdUnavailable', 503)
   let response: Response
   try {
-    response = await fetch(base + '/generate', {
+    response = await fetch(service.url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/xml' },
+      headers: service.headers,
       body: xml,
       signal: AbortSignal.timeout(75000),
       redirect: 'error',

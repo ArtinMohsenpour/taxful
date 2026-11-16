@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { DocumentError } from './config'
+import { documentServiceRequest } from './service-endpoint'
 import { sha256 } from './storage'
 import { validateXRechnung } from './xrechnung'
 import { zugferdIssues } from './validation-report'
@@ -32,11 +33,13 @@ export async function validateImportedInvoice(
     ;({ valid, validator, issues } = report)
   } else {
     const endpoint = process.env.ZUGFERD_SERVICE_URL || 'http://127.0.0.1:8087'
+    const service = documentServiceRequest(endpoint.replace(/\/$/, '') + '/validate-import', mime)
+    if (!service) throw new DocumentError('validatorUnavailable', 503)
     let response: Response
     try {
-      response = await fetch(endpoint.replace(/\/$/, '') + '/validate-import', {
+      response = await fetch(service.url, {
         method: 'POST',
-        headers: { 'Content-Type': mime },
+        headers: service.headers,
         body: new Uint8Array(original),
         redirect: 'error',
         signal: AbortSignal.timeout(60000),

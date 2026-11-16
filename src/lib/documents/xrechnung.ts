@@ -3,6 +3,7 @@ import { XMLParser, XMLValidator } from 'fast-xml-parser'
 import Decimal from 'decimal.js'
 import { type DocumentRecord } from './schema'
 import { DocumentError } from './config'
+import { documentServiceRequest } from './service-endpoint'
 import { createHash } from 'node:crypto'
 import { calculateInvoice } from './invoice-calculation'
 import { invoiceTypeCodes, type InvoiceAdjustment } from './invoice-types'
@@ -189,12 +190,16 @@ type ReportIssue = { code: string; message: string }
 export async function validateXRechnung(
   xml: string,
 ): Promise<{ valid: boolean; validator: string; issues: ReportIssue[] }> {
-  const endpoint = process.env.XRECHNUNG_VALIDATOR_URL || 'http://127.0.0.1:8086'
+  const service = documentServiceRequest(
+    process.env.XRECHNUNG_VALIDATOR_URL || 'http://127.0.0.1:8086',
+    'application/xml',
+  )
+  if (!service) throw new DocumentError('validatorUnavailable', 503)
   let response: Response
   try {
-    response = await fetch(endpoint, {
+    response = await fetch(service.url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/xml' },
+      headers: service.headers,
       body: xml,
       signal: AbortSignal.timeout(30000),
       redirect: 'error',

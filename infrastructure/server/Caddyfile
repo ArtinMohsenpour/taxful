@@ -1,0 +1,30 @@
+# HTTPS entry point for the invoice services used by the website.
+# Caddy obtains and renews the certificate for SERVICES_DOMAIN automatically.
+# Every request must carry the shared bearer token; anything else gets 404.
+{
+	admin off
+}
+
+{$SERVICES_DOMAIN} {
+	request_body {
+		max_size 25MB
+	}
+
+	@authorized header Authorization "Bearer {$DOCUMENT_SERVICES_TOKEN}"
+
+	handle @authorized {
+		handle_path /kosit/* {
+			reverse_proxy invoice-validator:8080
+		}
+		handle_path /zugferd/* {
+			reverse_proxy zugferd-generator:8080 {
+				transport http {
+					response_header_timeout 90s
+				}
+			}
+		}
+		respond 404
+	}
+
+	respond 404
+}

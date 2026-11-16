@@ -1,0 +1,12 @@
+# Allow-list: everything is excluded unless re-included below.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!patches/**
+!tsconfig.json
+!src/**
+!scripts/**
+# Never ship generated output or local artifacts even inside allowed folders.
+src/**/.DS_Store
+scripts/website-examples/**
